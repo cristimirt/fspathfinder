@@ -77,7 +77,7 @@
   const nextPage = (a) => a.beyond.length > 0 || a.stairs.some((s) => byName[s.to] && pageOf(byName[s.to]).id !== pageOf(a).id);
 
   // ---------------------------------------------------------------- state
-  const state = { page: D.pages[0].id, pinned: null, hover: null, route: null, openGroup: null, lastGroup: null, here: null };
+  const state = { page: D.pages[0].id, pinned: null, hover: null, route: null, openGroup: null, lastGroup: null, here: new Set() };
   const nodeEls = {};
   const lineEls = {};
 
@@ -336,8 +336,8 @@
     });
   }
 
-  // the area the address named (#area=) keeps a moving border, on whichever page it is drawn
-  function markHere() { Object.keys(nodeEls).forEach((k) => nodeEls[k].classList.toggle('here', k === state.here)); }
+  // the area the address named (#area=), or those of the level last gone to, keep a moving border on whichever page they are drawn
+  function markHere() { Object.keys(nodeEls).forEach((k) => nodeEls[k].classList.toggle('here', state.here.has(k))); }
 
   // ---------------------------------------------------------------- lines between areas
   function drawEdges() {
@@ -825,11 +825,27 @@
     // the header only sticks on wide screens; on phones it scrolls away and the page bar sticks to the top
     const hh = () => document.documentElement.style.setProperty('--hh', getComputedStyle($('#top')).position === 'sticky' ? $('#top').offsetHeight + 'px' : '0px');
     hh(); window.addEventListener('resize', hh);
-    $('#goLevel').addEventListener('change', (e) => {
-      const l = +e.target.value;
-      const p = D.pages.find((x) => l >= x.min && l <= x.max);
-      if (p) { showSide(false); hideCard(); unfocus(); renderPage(p.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-    });
+    // "Go to level" takes you to the realms of that level (of the nearest level below, when none has it) and gives each of them
+    // the moving border; the page jumps to the first one
+    let sought = null;
+    const goToLevel = (value) => {
+      sought = value;
+      const l = Math.floor(+value);
+      if (!(l >= 1 && l <= LAST_LEVEL)) return;
+      const best = Math.max.apply(null, D.areas.filter((a) => a.level <= l).map((a) => a.level));
+      // realms come before world maps and event areas, which makes one of them the place to jump to
+      const rank = (a) => (a.event ? 2 : a.kind === 'master' ? 1 : 0);
+      const hit = D.areas.filter((a) => a.level === best).sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
+      if (!hit.length) return;
+      showSide(false); hideCard(); unfocus();
+      state.here = new Set(hit.map((a) => a.name));
+      markHere();
+      goTo(hit[0].name, false, 'instant'); // no card: it could cover the border
+    };
+    const levelBox = $('#goLevel');
+    levelBox.addEventListener('change', () => goToLevel(levelBox.value));
+    // Enter on the same number again does not count as a change: go there again
+    levelBox.addEventListener('keydown', (e) => { if (e.key === 'Enter' && levelBox.value === sought) goToLevel(levelBox.value); });
     $('#worldStrip').addEventListener('click', (e) => {
       const w = e.target.closest('.w');
       if (!w) return;
@@ -1017,10 +1033,10 @@
     return byName[t] ? t : Object.keys(byName).find((k) => norm(k) === norm(t)) || null;
   };
   const wanted = areaFromHash();
-  if (wanted) { state.page = pageOf(byName[wanted]).id; state.here = wanted; }
+  if (wanted) { state.page = pageOf(byName[wanted]).id; state.here = new Set([wanted]); }
   const firstDraw = renderPage(state.page);
   if (wanted) firstDraw.then(() => goTo(wanted, true, 'instant')); // no animation: the page has only just opened
-  window.addEventListener('hashchange', () => { const name = areaFromHash(); if (name) { hideCard(); unfocus(); state.here = name; markHere(); goTo(name, true, 'instant'); } });
+  window.addEventListener('hashchange', () => { const name = areaFromHash(); if (name) { hideCard(); unfocus(); state.here = new Set([name]); markHere(); goTo(name, true, 'instant'); } });
   $('#foot').innerHTML = 'A Path Finder tool for <a href="https://www.fallensword.com/" target="_blank" rel="noopener">Fallen Sword</a>, by ' +
     '<a href="https://www.fallensword.com/index.php?cmd=profile&amp;player_id=2094853" target="_blank" rel="noopener">Aurik16</a>, ' +
     'inspired by <a href="https://mowgliksmaps.bitbucket.io/" target="_blank" rel="noopener">Mowglik&rsquo;s References Fallen Sword Areas</a>. ' +
