@@ -103,6 +103,7 @@ a { color: var(--link); }
   width: 230px; padding: 7px 10px; border-radius: 8px;
   background: var(--panel); border: 1px solid var(--line); outline: none;
 }
+.field.lvl input { width: 80px; }
 .field input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(224,178,82,.18); }
 button {
   padding: 7px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line);

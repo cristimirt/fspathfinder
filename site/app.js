@@ -629,12 +629,15 @@
       panel.innerHTML = '<h2>Route</h2><div class="err">Pick both areas from the suggestion list.</div>';
       return;
     }
-    const steps = from === to ? [] : findRoute(from, to, null, { portals: $('#rPortals').checked, waysOnly: $('#rWays').checked });
+    const level = parseInt($('#rLevel').value, 10) || 0; // 0: no limit
+    const steps = from === to ? [] : findRoute(from, to, null, { portals: $('#rPortals').checked, waysOnly: $('#rWays').checked, maxLevel: level });
     state.route = steps ? { from, to, steps } : null;
     panel.hidden = false;
     $('#rClear').hidden = false;
     if (!steps) {
-      panel.innerHTML = '<h2>Route</h2><div class="err">No known way from <b>' + esc(from) + '</b> to <b>' + esc(to) + '</b> in this data.</div>';
+      panel.innerHTML = '<h2>Route</h2><div class="err">' + (level && ta.level > level
+        ? esc(to) + ' needs level ' + ta.level + ' and your level is ' + level + '.'
+        : 'No known way from <b>' + esc(from) + '</b> to <b>' + esc(to) + '</b> in this data' + (level ? ' for areas up to level ' + level : '') + '.') + '</div>';
       applyRoute();
       return;
     }
@@ -765,6 +768,13 @@
     portals.addEventListener('change', () => {
       try { localStorage.setItem('fspf_portals', portals.checked ? '1' : '0'); } catch (err) { /* ignore */ }
       syncWays();
+      if (from.value && to.value) go();
+    });
+    // the player's level: the route only uses areas of that level or lower (kept; empty means no limit)
+    const level = $('#rLevel');
+    try { level.value = localStorage.getItem('fspf_level') || ''; } catch (err) { /* ignore */ }
+    level.addEventListener('change', () => {
+      try { localStorage.setItem('fspf_level', level.value); } catch (err) { /* ignore */ }
       if (from.value && to.value) go();
     });
     $('#rClear').addEventListener('click', clearRoute);

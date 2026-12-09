@@ -35,6 +35,10 @@
         <input id="rTo" type="text" placeholder="Destination" autocomplete="off">
         <ul class="sugg" id="rToSugg" hidden></ul>
       </div>
+      <div class="field lvl">
+        <label for="rLevel">Your level</label>
+        <input id="rLevel" type="number" min="1" max="99999" placeholder="any" title="The route only uses areas of this level or lower. Empty: no limit" autocomplete="off">
+      </div>
       <label class="chk" title="Use portals to reach other world maps. Off: the route never uses a portal"><input id="rPortals" type="checkbox" role="switch" checked><span class="sw"></span> Use portals</label>
       <label class="chk" id="rWaysLbl" title="Do not use any portal except the one in the Cathedral of Ways"><input id="rWays" type="checkbox" role="switch"><span class="sw"></span> Only the Cathedral of Ways portal</label>
       <button id="rGo" type="button" class="primary">Find route</button>
