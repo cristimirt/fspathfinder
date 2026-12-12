@@ -226,6 +226,23 @@ areas.filter((a) => a.kind === 'realm').forEach((a) => {
   else if (a.level <= WIKI_LAST_GOOD && valid(wikiWorldName)) a.world = wikiWorldName;
   else if (o) a.world = pick(o).name;
 });
+// 4. the last realms of a group sit next to the following world map's main realms and would be pulled into it by the
+//    stairway count. A realm named after a master realm ("Ontarac Wastes (Lair)") whose guide id lies in that master
+//    realm's run of ids (from its first main realm up to the next master realm's first main realm) belongs to it, unless
+//    the wiki names another world map for it.
+const idStarts = worldRows.filter((w) => (w.mainIds || []).some((id) => byId[id]))
+  .map((w) => ({ name: w.name, id: Math.min.apply(null, w.mainIds.filter((id) => byId[id])) })).sort((p, q) => p.id - q.id);
+const worldOfId = (id) => idStarts.reduce((cur, s) => (s.id <= id ? s.name : cur), null);
+const movedByName = [];
+areas.filter((a) => a.kind === 'realm' && a.level > WIKI_LAST_GOOD && dist[a.guideId] !== 0 && !WORLD_OVERRIDE[a.name]).forEach((a) => {
+  const base = (a.name.match(/^(.*?)\s*\(/) || [])[1];
+  if (!base || worldNames.indexOf(base) === -1 || a.world === base || worldOfId(a.guideId) !== base) return;
+  const wikiWorldName = wiki[a.name] && guideName(wiki[a.name].world);
+  if (wikiWorldName && worldNames.indexOf(wikiWorldName) !== -1 && wikiWorldName !== base) return;
+  movedByName.push(a.name + ': ' + a.world + ' -> ' + base);
+  a.world = base;
+});
+console.log('realms moved to the world map named in their own name:', movedByName.length);
 
 // ---- sort the wiki items into portals / shops / relics / world-map exits (stairs come from the guide, below)
 const wikiNote = {};
