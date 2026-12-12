@@ -382,6 +382,17 @@ body { padding-bottom: var(--fh); }
 .canvas .node.master .nm { font-size: 12.5px; }
 .canvas .node.master .sub { font-size: 8.5px; margin-top: 0; }
 .canvas .node.dup { opacity: .6; }
+/* arrow label for an area of another world map */
+.node.xlink, .canvas .node.xlink {
+  flex-direction: row; justify-content: space-between; gap: 5px; text-align: left; height: 30px; padding: 2px 7px;
+  color: var(--text); text-shadow: none; opacity: 1;
+  background: color-mix(in srgb, var(--c) 16%, var(--bg2)); border: 1.5px dashed color-mix(in srgb, var(--c) 80%, var(--text));
+  border-left: 4px solid var(--c); border-radius: 8px; box-shadow: none;
+}
+.canvas .node.xlink .nm { font-size: 10px; line-height: 1.1; -webkit-line-clamp: 2; flex: 1; min-width: 0; }
+.node.xlink .go { font: 700 14px/1 "Segoe UI", sans-serif; color: var(--gold2); flex: none; }
+.node.xlink:hover { background: color-mix(in srgb, var(--c) 30%, var(--bg2)); box-shadow: 0 4px 10px rgba(0,0,0,.4); }
+.legend-node.xlink { width: 108px; height: 30px; min-width: 0; }
 #routePanel .mv { color: var(--link); font-size: 11.5px; margin-left: 4px; }
 
 .iconBtn { display: none; }

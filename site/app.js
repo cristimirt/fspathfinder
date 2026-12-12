@@ -102,6 +102,14 @@
       '<span class="badges">' + b.join('') + '</span>' + linksHTML(a, 'links', a.kind === 'realm' && offPage(a).length ? '<a data-jump title="Continues on another page: go there">&#8599;</a>' : '') + '</div>';
   }
 
+  // A connection to an area of another world map is not drawn as a second box: it is a slim label with an arrow that leads to the
+  // real box. 'top' labels (towards an earlier world map) sit on the top edge of the section, 'bottom' ones (towards a later
+  // one) on the bottom edge, which is where the neighbouring section is.
+  function linkHTML(a, dir) {
+    return '<div class="node dup xlink ' + dir + '" data-name="' + esc(a.name) + '" data-dir="' + dir + '" style="--c:rgb(' + rgbStr(levelRGB(a.level)) + ')" title="Go to ' + esc(a.name) + '">' +
+      '<span class="nm">' + esc(a.name) + '</span><span class="go" aria-hidden="true">&#8599;</span></div>';
+  }
+
   // ---------------------------------------------------------------- page
   function orderRow(list, prev) {
     const index = {};
@@ -117,7 +125,7 @@
   // Layout: the ELK "layered" algorithm (vendor/elk.bundled.js). The world map is the top row, every realm sits one row below the
   // realm it is reached from, realms in a row are ordered to cut down crossings, and each connection is a polyline (straight
   // segments, diagonals allowed, no curves) that leaves the boxes alone.
-  const NW = 108, NH = 52;
+  const NW = 108, NH = 52, LH = 30; // a box, and the slim label that stands in for an area of another world map
   const elk = new ELK();
   const ELK_OPTIONS = {
     'elk.algorithm': 'layered',
@@ -138,7 +146,7 @@
     'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
   };
 
-  async function layoutCanvas(canvas, members, primary, master) {
+  async function layoutCanvas(canvas, members, primary, master, links) {
     const els = {};
     canvas.querySelectorAll('.node').forEach((el) => { els[el.dataset.name] = el; });
     const set = new Set(members.map((r) => r.name));
@@ -158,19 +166,24 @@
       const ls = nbr[i].map((j) => layer[j]).filter((x) => x >= 0);
       layer[i] = ls.length ? Math.round(ls.reduce((p, q) => p + q, 0) / ls.length) : 1;
     });
+    // labels to another world map take the first or the last row of the section
+    members.forEach((r, i) => { if (links[r.name]) layer[i] = links[r.name] === 'top' ? -1 : 99; });
 
     // connections point from the row nearer the world map to the row further away, which is what makes the rows
     const build = (opts) => ({
       id: 'root',
       layoutOptions: opts,
       children: members.map((r, i) => {
-        const c = { id: 'n' + i, width: NW, height: NH };
+        const c = { id: 'n' + i, width: NW, height: links[r.name] ? LH : NH };
         if (r === master && primary.has(r.name)) c.layoutOptions = { 'elk.layered.layering.layerConstraint': 'FIRST' };
         return c;
       }),
       edges: E.map((r, k) => {
         const flip = layer[r.a] > layer[r.b] || (layer[r.a] === layer[r.b] && r.a > r.b);
-        return { id: 'e' + k, sources: ['n' + (flip ? r.b : r.a)], targets: ['n' + (flip ? r.a : r.b)] };
+        const e = { id: 'e' + k, sources: ['n' + (flip ? r.b : r.a)], targets: ['n' + (flip ? r.a : r.b)] };
+        // the line to an arrow label is kept straight, so the label stands right under (or over) the area it belongs to
+        if (links[members[r.a].name] || links[members[r.b].name]) e.layoutOptions = { 'elk.layered.priority.straightness': '100' };
+        return e;
       }),
     });
     // a row that is wider than the page is laid out again with a cap on how many areas one row may hold, until it fits
@@ -208,7 +221,65 @@
         return { key: E[k].key, a: E[k].e.a, b: E[k].e.b, kind: E[k].e.kind, pts, orig: pts };
       }).filter((r) => r.pts.length > 1);
     }
-    return { routes, pos, w: Math.ceil(res.width), h: Math.ceil(res.height), narrow: avail < 600 };
+    const dim = {};
+    members.forEach((r) => { dim[r.name] = [NW, links[r.name] ? LH : NH]; });
+    if (!Object.keys(links).length || res.width > avail) return { routes, pos, dim, w: Math.ceil(res.width), h: Math.ceil(res.height), narrow: avail < 600 };
+
+    // The arrow labels are taken out of the layout and put on the top edge (towards an earlier world map) or the bottom edge
+    // (towards a later one) of the section, each as near as it can get to the area it belongs to without its line crossing a box.
+    const labels = Object.keys(pos).filter((n) => links[n]);
+    const real = Object.keys(pos).filter((n) => !links[n]);
+    const width = Math.ceil(res.width);
+    const perRow = Math.max(1, Math.floor((width - 24 + 12) / (NW + 12)));
+    const ROW = LH + 10;
+    const need = (dir) => Math.ceil(labels.filter((n) => links[n] === dir).length / perRow);
+    const dy = need('top') ? need('top') * ROW + 16 : 0;
+    real.forEach((n) => { pos[n] = [pos[n][0], pos[n][1] + dy]; });
+    routes.forEach((r) => { if (!links[r.a] && !links[r.b]) r.pts = r.orig = r.pts.map((p) => [p[0], p[1] + dy]); });
+    const edgeAt = { top: 12, bottom: Math.max.apply(null, real.map((n) => pos[n][1] + NH)) + 40 };
+    const rects = real.map((n) => [pos[n][0] - 5, pos[n][1] - 5, pos[n][0] + NW + 5, pos[n][1] + NH + 5]);
+    const blocked = (p, x1, y1, x2, y2) => {
+      for (let t = 0.06; t < 0.95; t += 0.03) {
+        const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+        if (rects.some((q, i) => real[i] !== p && x > q[0] && x < q[2] && y > q[1] && y < q[3])) return true;
+      }
+      return false;
+    };
+    const partnerOf = (n) => { const r = routes.find((q) => q.a === n || q.b === n); return r ? (r.a === n ? r.b : r.a) : null; };
+    let lastBottom = 0;
+    ['top', 'bottom'].forEach((dir) => {
+      const rowsAllowed = need(dir) + (dir === 'bottom' ? 1 : 0);
+      const taken = [];
+      labels.filter((n) => links[n] === dir).sort((p, q) => (pos[partnerOf(p)] || [0])[0] - (pos[partnerOf(q)] || [0])[0]).forEach((n) => {
+        const p = partnerOf(n);
+        const px = p ? pos[p][0] : 12;
+        const py = p ? pos[p][1] : edgeAt[dir];
+        let spot = null;
+        // first a place from where the line to the area crosses no box, then, if there is none, any free place
+        [true, false].forEach((careful) => {
+          for (let row = 0; row < rowsAllowed && !spot; row++) {
+            const y = edgeAt[dir] + row * ROW;
+            taken[row] = taken[row] || [];
+            const seg = (x) => (dir === 'top' ? [x + NW / 2, y + LH, px + NW / 2, py] : [px + NW / 2, py + NH, x + NW / 2, y]);
+            for (let k = 0; k < 90 && !spot; k++) {
+              [1, -1].slice(0, k ? 2 : 1).forEach((sg) => {
+                const x = px + sg * k * 18;
+                if (spot || x < 12 || x + NW > width - 12 || taken[row].some((t) => Math.abs(t - x) < NW + 12)) return;
+                if (careful && blocked(p, ...seg(x))) return;
+                spot = { x, y, seg: seg(x), row };
+              });
+            }
+          }
+        });
+        if (!spot) { const y = edgeAt[dir]; spot = { x: Math.max(12, Math.min(px, width - NW - 12)), y, row: 0, seg: [px + NW / 2, py, px + NW / 2, y] }; }
+        taken[spot.row].push(spot.x);
+        pos[n] = [spot.x, spot.y];
+        if (dir === 'bottom') lastBottom = Math.max(lastBottom, spot.y + LH + 12);
+        routes.forEach((r) => { if (r.a === n || r.b === n) r.pts = r.orig = [[spot.seg[0], spot.seg[1]], [spot.seg[2], spot.seg[3]]]; });
+      });
+    });
+    const h = Math.max(res.height + dy, lastBottom);
+    return { routes, pos, dim, w: width, h: Math.ceil(h), narrow: avail < 600 };
   }
 
   // ---------------------------------------------------------------- moving boxes by hand
@@ -224,13 +295,13 @@
       if (Object.keys(all).length) localStorage.setItem(POS_KEY, JSON.stringify(all)); else localStorage.removeItem(POS_KEY);
     } catch (err) { /* ignore */ }
   };
-  const centre = (g, n) => [g.cur[n][0] + NW / 2, g.cur[n][1] + NH / 2];
+  const centre = (g, n) => [g.cur[n][0] + g.dim[n][0] / 2, g.cur[n][1] + g.dim[n][1] / 2];
   function routePts(g, r) {
     return g.moved.has(r.a) || g.moved.has(r.b) || !r.orig ? [centre(g, r.a), centre(g, r.b)] : r.orig;
   }
   function fitCanvas(g) {
     let w = g.w, h = g.h;
-    Object.keys(g.cur).forEach((n) => { w = Math.max(w, g.cur[n][0] + NW + 12); h = Math.max(h, g.cur[n][1] + NH + 12); });
+    Object.keys(g.cur).forEach((n) => { w = Math.max(w, g.cur[n][0] + g.dim[n][0] + 12); h = Math.max(h, g.cur[n][1] + g.dim[n][1] + 12); });
     g.canvas.style.width = w + 'px';
     g.canvas.style.height = h + 'px';
   }
@@ -255,16 +326,22 @@
   async function mountGraph(canvas, primaryAreas, master, masterHere, pid) {
     const primary = new Set(primaryAreas.map((a) => a.name));
     const ghosts = [];
+    const links = {};
+    const myIdx = master ? masters.indexOf(master) : -1;
     drawn.forEach((e) => {
       [[e.a, e.b], [e.b, e.a]].forEach(([me, other]) => {
         const o = byName[other];
         if (!primary.has(me) || primary.has(other) || ghosts.some((g) => g.name === other)) return;
-        if (o.kind === 'master' || pageOf(o).id === pid) ghosts.push(o);
+        if (o.kind === 'master' || pageOf(o).id === pid) {
+          ghosts.push(o);
+          const wi = masters.findIndex((m) => m.name === (o.kind === 'master' ? o.name : o.world));
+          links[o.name] = wi !== -1 && wi < myIdx ? 'top' : 'bottom';
+        }
       });
     });
     canvas.innerHTML = primaryAreas.map((r) => nodeHTML(r, r === master && !masterHere ? 'ghost' : '')).join('') +
-      ghosts.map((g) => nodeHTML(g, 'dup ghost')).join('');
-    const g = await layoutCanvas(canvas, primaryAreas.concat(ghosts), primary, master);
+      ghosts.map((g) => linkHTML(g, links[g.name])).join('');
+    const g = await layoutCanvas(canvas, primaryAreas.concat(ghosts), primary, master, links);
     g.canvas = canvas;
     g.skey = canvas.parentElement.id + (g.narrow ? ':n' : ':w');
     applyLayout(g);
@@ -454,7 +531,8 @@
       '<div class="it">' + ICON.relic + '<span><b>Relic</b></span></div>' +
       '<div class="it"><svg class="lsample" width="34" height="10" aria-hidden="true"><line class="sample" x1="1" y1="5" x2="33" y2="5"/></svg><span><b>Solid line</b> &mdash; stairs between two realms</span></div>' +
       '<div class="it"><svg class="lsample" width="34" height="10" aria-hidden="true"><line class="sample exit" x1="1" y1="5" x2="33" y2="5"/></svg><span><b>Dotted line</b> &mdash; to or from the world map (leave the realm / enter it from the world map)</span></div>' +
-      mini('realm ghost', '<b>Faded</b> &mdash; belongs to another world map or page; shown only to say where a connection leads', 'rgb(' + rgbStr(levelRGB(20)) + ')', 'Name') +
+      '<div class="it"><div class="node xlink legend-node" style="--c:rgb(' + rgbStr(levelRGB(20)) + ')"><span class="nm">Name</span><span class="go">&#8599;</span></div><span><b>Arrow label</b> &mdash; a stairway to an area of another world map; click it to go to that area</span></div>' +
+      mini('realm ghost', '<b>Faded</b> &mdash; the world map of this section, when it is on another page', 'rgb(' + rgbStr(levelRGB(20)) + ')', 'Name') +
       '<div class="it"><div id="lvBar"></div><span>Minimum <b>level</b> (1 &ndash; 10000). The levels on this page get the wide middle part.</span></div>';
     renderLevelBar();
   }
@@ -922,6 +1000,8 @@
       const jump = e.target.closest('[data-jump]');
       if (jump) { e.preventDefault(); e.stopPropagation(); jumpOn(jump.closest('.node').dataset.name); return; }
       if (e.target.closest('a')) return; // Guide / Wiki links open normally
+      const x = e.target.closest('.xlink');
+      if (x) { e.stopPropagation(); hideCard(); unfocus(); goTo(x.dataset.name, false); return; }
       const n = e.target.closest('.node');
       if (n) {
         e.stopPropagation();
