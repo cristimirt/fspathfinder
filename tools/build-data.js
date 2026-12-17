@@ -29,7 +29,7 @@ const WORLD_OVERRIDE = {
   'Jorkath Desert (Drifts)': 'The Ugarak Canyons', 'Jorkath Desert (Court)': 'The Ugarak Canyons', 'Jorkath Desert (Range)': 'The Ugarak Canyons',
 };
 // areas that only exist during a seasonal event (the wiki files them under Krul Island)
-const EVENT_NAME = /^(Forest of Yule|Springtime Forest|Grannies Cottage|Woodsman Forest|Toad Swamp|The Virtue Desert|Quango|Battleground of Gurgriss|Cursed Ones Frozen Forest|The Decrepit Castle|The Wretched Graveyard|Dark Dwarf|Horrifying Haunt|Happy Bear Woods|The Bears Cottage|Haunt of Tommy Aches|Hallowed Isle|Cursed Ones Autumn Forest|The Overgrown Castle|Carle Farm|Arable Farmers Mart)/; // the last two only open from The Grimmnor Forest (Halloween)
+const EVENT_NAME = /^(Forest of Yule|Realm of Santork Claws|Springtime Forest|Grannies Cottage|Woodsman Forest|Toad Swamp|The Virtue Desert|Quango|Battleground of Gurgriss|Cursed Ones Frozen Forest|The Decrepit Castle|The Wretched Graveyard|Dark Dwarf|Horrifying Haunt|Happy Bear Woods|The Bears Cottage|Haunt of Tommy Aches|Hallowed Isle|Cursed Ones Autumn Forest|The Overgrown Castle|Carle Farm|Arable Farmers Mart)/; // the last two only open from The Grimmnor Forest (Halloween)
 // Realms entered straight from the world map when the wiki has no "World Area" exit for the world.
 // Entries added by hand. An empty list means the world map has no way in from a realm (nothing is guessed for it).
 const ENTRY_OVERRIDE = { 'Krul Island': [] };
@@ -401,6 +401,48 @@ const buildPages = () => {
   return pages;
 };
 const PAGES = buildPages();
+// Event-only areas are not on the level pages: each event has a page of its own (group "Event realms"), whatever the levels of its
+// areas, so that all of its areas are together. The first test that matches a name decides. What is left is cut into the groups of
+// areas that are joined by stairways (named after the area with the most links), and the single areas left over are put together.
+const EVENT_PAGES = [
+  { label: 'Forest of Yule (Christmas)', test: /^(Forest of Yule|Realm of Santork Claws)/ },
+  { label: 'Springtime Forest', test: /^Springtime Forest/ },
+  { label: 'Quango', test: /^Quango/ },
+];
+const addEventPage = (label, mine) => {
+  const id = PAGES.length + 1;
+  mine.forEach((a) => { a.page = id; });
+  PAGES.push({ id, group: 'Event realms', label, min: Math.min.apply(null, mine.map((a) => a.level)), max: Math.max.apply(null, mine.map((a) => a.level)), event: true });
+};
+EVENT_PAGES.forEach((ep) => {
+  const mine = areas.filter((a) => a.kind === 'realm' && a.event && !a.page && ep.test.test(a.name));
+  if (mine.length) addEventPage(ep.label, mine);
+});
+{
+  const left = areas.filter((a) => a.kind === 'realm' && a.event && !a.page);
+  const inLeft = new Set(left.map((a) => a.name));
+  const near = (a) => a.stairs.map((s) => s.to).filter((n) => inLeft.has(n));
+  const groups = [];
+  const seen = new Set();
+  left.forEach((a) => {
+    if (seen.has(a.name)) return;
+    const comp = [], queue = [a];
+    seen.add(a.name);
+    while (queue.length) {
+      const c = queue.shift();
+      comp.push(c);
+      near(c).concat(left.filter((o) => near(o).indexOf(c.name) !== -1).map((o) => o.name)).forEach((n) => { if (!seen.has(n)) { seen.add(n); queue.push(byName[n]); } });
+    }
+    groups.push(comp);
+  });
+  const single = [];
+  groups.sort((p, q) => q.length - p.length).forEach((comp) => {
+    if (comp.length < 3) { comp.forEach((a) => single.push(a)); return; }
+    const hub = comp.slice().sort((p, q) => near(q).length - near(p).length)[0];
+    addEventPage(hub.name, comp);
+  });
+  if (single.length) addEventPage('Other event realms', single);
+}
 
 const out = {
   built: new Date().toISOString().slice(0, 10),

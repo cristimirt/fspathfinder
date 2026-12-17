@@ -34,10 +34,14 @@
   // ---------------------------------------------------------------- data
   const R = FSRoute.create(D);
   const { byName, masters, realms, adj, drawn } = R;
-  const LAST_LEVEL = D.pages[D.pages.length - 1].max;
+  // the pages of levels, and (group "Event realms") one page for each event, with every area that is only open during it
+  const levelPages = D.pages.filter((p) => !p.event);
+  const LAST_LEVEL = levelPages[levelPages.length - 1].max;
   const pageAtLevel = [];
-  D.pages.forEach((p) => { for (let l = p.min; l <= p.max; l++) pageAtLevel[l] = p; });
-  const pageOf = (a) => pageAtLevel[a.level] || D.pages[D.pages.length - 1];
+  levelPages.forEach((p) => { for (let l = p.min; l <= p.max; l++) pageAtLevel[l] = p; });
+  const pageById = {};
+  D.pages.forEach((p) => { pageById[p.id] = p; });
+  const pageOf = (a) => (a.event && pageById[a.page]) || pageAtLevel[a.level] || levelPages[levelPages.length - 1];
 
   // how far a realm is from the world map of its own master realm (row on the page)
   const depth = {};
@@ -146,6 +150,86 @@
     'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
   };
 
+  function hubLayout(members, E, links, nbr, hub, avail) {
+    const isGhost = (i) => !!links[members[i].name];
+    const byLevel = (p, q) => members[p].level - members[q].level || members[p].name.localeCompare(members[q].name);
+    const dist = members.map(() => -1);
+    dist[hub] = 0;
+    for (let q = [hub]; q.length;) {
+      const i = q.shift();
+      nbr[i].forEach((j) => { if (dist[j] < 0 && !isGhost(j)) { dist[j] = dist[i] + 1; q.push(j); } });
+    }
+    const all = members.map((r, i) => i).filter((i) => !isGhost(i));
+    const ghostsAt = members.map((r, i) => i).filter(isGhost);
+    const ring1 = all.filter((i) => dist[i] === 1).sort(byLevel);
+    const rest = all.filter((i) => dist[i] !== 0 && dist[i] !== 1).sort((p, q) => (dist[p] < 0 ? 99 : dist[p]) - (dist[q] < 0 ? 99 : dist[q]) || byLevel(p, q));
+    // cells of a grid: the hub in the middle, the areas it leads to in a ring round it (clockwise from the top left, by level), and
+    // what is reached through those in a frame outside the ring, next to the one they come from
+    const CW = NW + 6, RW = NH + 14;
+    const maxC = Math.floor((avail - 24 + 6) / CW);
+    const f = rest.length ? 1 : 0; // the frame
+    const maxC1 = maxC - 2 * f;
+    if (maxC1 < 5) return { w: Infinity };
+    const g = ghostsAt.length;
+    const gRows = (C1) => (g ? Math.ceil(g / (C1 - 4)) : 0);
+    const rowsFor = (C1) => {
+      let R1 = Math.max(7, 2 * (gRows(C1) + 2) + 1);
+      while (2 * (C1 + R1) - 4 < ring1.length) R1++;
+      return R1;
+    };
+    let C1 = 5;
+    for (let c = 6; c <= maxC1; c++) if (Math.abs((c + 2 * f) * CW - (rowsFor(c) + 2 * f) * RW) < Math.abs((C1 + 2 * f) * CW - (rowsFor(C1) + 2 * f) * RW)) C1 = c;
+    const R1 = rowsFor(C1), C = C1 + 2 * f, R = R1 + 2 * f;
+    const slots = [];
+    for (let c = 0; c < C1; c++) slots.push([f + c, f]);
+    for (let r = 1; r < R1; r++) slots.push([f + C1 - 1, f + r]);
+    for (let c = C1 - 2; c >= 0; c--) slots.push([f + c, f + R1 - 1]);
+    for (let r = R1 - 2; r >= 1; r--) slots.push([f, f + r]);
+    const cell = {}, out = {};
+    ring1.forEach((i, k) => {
+      const s = slots[Math.round(k * slots.length / ring1.length)] || slots[slots.length - 1];
+      cell[i] = s;
+      out[i] = [s[0] === f ? -1 : s[0] === f + C1 - 1 ? 1 : 0, s[1] === f ? -1 : s[1] === f + R1 - 1 ? 1 : 0];
+    });
+    const hubCell = [(C - 1) / 2, (R - 1) / 2];
+    cell[hub] = hubCell;
+    const per = C1 - 4, rowsG = gRows(C1);
+    ghostsAt.forEach((i, k) => {
+      const row = Math.floor(k / per), inRow = Math.min(per, g - row * per);
+      cell[i] = [hubCell[0] + (k - row * per - (inRow - 1) / 2), hubCell[1] - rowsG + row];
+    });
+    const frame = [];
+    if (f) {
+      for (let c = 0; c < C; c++) { frame.push([c, 0]); frame.push([c, R - 1]); }
+      for (let r = 1; r < R - 1; r++) { frame.push([0, r]); frame.push([C - 1, r]); }
+    }
+    const taken = new Set(Object.keys(cell).map((k) => cell[k].join(',')));
+    let below = 0;
+    rest.forEach((i) => {
+      const from = nbr[i].filter((j) => cell[j] && j !== hub && !isGhost(j)).sort((p, q) => dist[p] - dist[q] || byLevel(p, q))[0];
+      let at;
+      if (from !== undefined) {
+        const pref = out[from] ? [cell[from][0] + out[from][0], cell[from][1] + out[from][1]] : cell[from];
+        at = frame.filter((p) => !taken.has(p.join(','))).sort((p, q) => Math.hypot(p[0] - pref[0], p[1] - pref[1]) - Math.hypot(q[0] - pref[0], q[1] - pref[1]))[0];
+      }
+      cell[i] = at || [hubCell[0] + (below % 2 ? 1 : -1) * Math.ceil(below / 2), R + Math.floor(below++ / 2)];
+      taken.add(cell[i].join(','));
+    });
+    const pos = {}, dim = {};
+    let height = 0;
+    members.forEach((r, i) => { dim[r.name] = [NW, isGhost(i) ? LH : NH]; });
+    members.forEach((r, i) => {
+      pos[r.name] = [Math.round(12 + cell[i][0] * CW), Math.round(12 + cell[i][1] * RW + (isGhost(i) ? (NH - LH) / 2 : 0))];
+      height = Math.max(height, pos[r.name][1] + dim[r.name][1] + 12);
+    });
+    const routes = E.map((r) => {
+      const a = members[r.a].name, b = members[r.b].name;
+      const pts = [[pos[a][0] + NW / 2, pos[a][1] + dim[a][1] / 2], [pos[b][0] + NW / 2, pos[b][1] + dim[b][1] / 2]];
+      return { key: r.key, a: r.e.a, b: r.e.b, kind: r.e.kind, pts, orig: pts };
+    });
+    return { routes, pos, dim, w: 24 + (C - 1) * CW + NW, h: Math.ceil(height), narrow: avail < 600 };
+  }
+
   async function layoutCanvas(canvas, members, primary, master, links) {
     const els = {};
     canvas.querySelectorAll('.node').forEach((el) => { els[el.dataset.name] = el; });
@@ -160,6 +244,17 @@
     // row of each area: its distance from the world map. Copies of areas of other maps take the average of what they touch.
     const nbr = members.map(() => []);
     E.forEach((r) => { nbr[r.a].push(r.b); nbr[r.b].push(r.a); });
+    const avail = Math.max(2 * NW + 34 + 24, canvas.clientWidth); // at least two columns, so a phone gets a tall, narrow map
+    // an event built round one area with many exits (the Forest of Yule's Clearing): that area in the middle with the area that leads
+    // in, the areas it leads to in the columns beside it, and what is reached through those in the columns outside them
+    if (!master) {
+      let hub = -1;
+      members.forEach((r, i) => { if (!links[r.name] && (hub < 0 || nbr[i].length > nbr[hub].length)) hub = i; });
+      if (hub >= 0 && nbr[hub].length >= 5) {
+        const hubbed = hubLayout(members, E, links, nbr, hub, avail);
+        if (hubbed.w <= avail) return hubbed;
+      }
+    }
     const layer = members.map((r) => (primary.has(r.name) ? (r.kind === 'master' ? 0 : Math.min(depth[r.name], 6)) : -1));
     layer.forEach((l, i) => {
       if (l >= 0) return;
@@ -168,6 +263,15 @@
     });
     // labels to another world map take the first or the last row of the section
     members.forEach((r, i) => { if (links[r.name]) layer[i] = links[r.name] === 'top' ? -1 : 99; });
+    // an event has no world map: its rows (columns, see below) are the steps from the area outside the event that leads in
+    if (!master) {
+      const seen = members.map((r) => (links[r.name] ? 0 : -1));
+      for (let q = members.map((r, i) => i).filter((i) => seen[i] === 0); q.length;) {
+        const i = q.shift();
+        nbr[i].forEach((j) => { if (seen[j] < 0) { seen[j] = seen[i] + 1; q.push(j); } });
+      }
+      seen.forEach((d, i) => { layer[i] = d < 0 ? 9 : d; });
+    }
 
     // connections point from the row nearer the world map to the row further away, which is what makes the rows
     const build = (opts) => ({
@@ -187,12 +291,14 @@
       }),
     });
     // a row that is wider than the page is laid out again with a cap on how many areas one row may hold, until it fits
-    const avail = Math.max(2 * NW + 34 + 24, canvas.clientWidth); // at least two columns, so a phone gets a tall, narrow map
     // on a narrow screen the separate pieces of the map stack in one column instead of sitting side by side
-    const base = avail < 600 ? Object.assign({}, ELK_OPTIONS, { 'elk.aspectRatio': '0.2' }) : ELK_OPTIONS;
+    let base = avail < 600 ? Object.assign({}, ELK_OPTIONS, { 'elk.aspectRatio': '0.2' }) : ELK_OPTIONS;
+    // an event: its areas hang on a few hubs (the Forest of Yule's Clearing has 38 exits), which would make a row thousands of
+    // pixels wide, so the steps go from left to right and the areas of a step are stacked
+    if (!master) base = Object.assign({}, base, { 'elk.direction': 'RIGHT', 'elk.aspectRatio': '1' });
     let res = await elk.layout(build(base));
     let cap = Math.floor((avail - 24 + 34) / (NW + 34));
-    while (res.width > avail && cap >= 2) {
+    while (master && res.width > avail && cap >= 2) {
       res = await elk.layout(build(Object.assign({}, base, { 'elk.layered.layering.strategy': 'COFFMAN_GRAHAM', 'elk.layered.layering.coffmanGraham.layerBound': String(cap) })));
       cap--;
     }
@@ -201,12 +307,15 @@
     let routes;
     if (res.width > avail) {
       // still too wide for a phone: rows of the grid by distance from the world map, wrapped to what fits, lines straight between boxes
-      const order = res.children.map((c) => ({ c, i: +c.id.slice(1) })).sort((p, q) => layer[p.i] - layer[q.i] || p.c.x - q.c.x);
+      // (an event too wide for the screen, a phone: a grid by level)
+      const lay = (i) => (master ? layer[i] : links[members[i].name] ? -1 : 0);
+      const order = master ? res.children.map((c) => ({ c, i: +c.id.slice(1) })).sort((p, q) => layer[p.i] - layer[q.i] || p.c.x - q.c.x)
+        : members.map((r, i) => ({ i })).sort((p, q) => lay(p.i) - lay(q.i) || members[p.i].level - members[q.i].level || members[p.i].name.localeCompare(members[q.i].name));
       const cols = Math.max(1, Math.floor((avail - 24 + 34) / (NW + 34)));
       let row = 0, col = 0, prev = null, maxCol = 0;
       order.forEach((o) => {
-        if (prev !== null && (layer[o.i] !== prev || col === cols)) { row++; col = 0; }
-        prev = layer[o.i];
+        if (prev !== null && (lay(o.i) !== prev || col === cols)) { row++; col = 0; }
+        prev = lay(o.i);
         pos[members[o.i].name] = [12 + col * (NW + 34), 12 + row * (NH + 52)];
         maxCol = Math.max(maxCol, col);
         col++;
@@ -223,7 +332,7 @@
     }
     const dim = {};
     members.forEach((r) => { dim[r.name] = [NW, links[r.name] ? LH : NH]; });
-    if (!Object.keys(links).length || res.width > avail) return { routes, pos, dim, w: Math.ceil(res.width), h: Math.ceil(res.height), narrow: avail < 600 };
+    if (!master || !Object.keys(links).length || res.width > avail) return { routes, pos, dim, w: Math.ceil(res.width), h: Math.ceil(res.height), narrow: avail < 600 };
 
     // The arrow labels are taken out of the layout and put on the top edge (towards an earlier world map) or the bottom edge
     // (towards a later one) of the section, each as near as it can get to the area it belongs to without its line crossing a box.
@@ -332,16 +441,28 @@
       [[e.a, e.b], [e.b, e.a]].forEach(([me, other]) => {
         const o = byName[other];
         if (!primary.has(me) || primary.has(other) || ghosts.some((g) => g.name === other)) return;
-        if (o.kind === 'master' || pageOf(o).id === pid) {
+        // on an event page, the realm outside the event that leads in (Mountain Path for the Forest of Yule) is shown too, at the top
+        if (o.kind === 'master' || pageOf(o).id === pid || (!master && !o.event)) {
           ghosts.push(o);
           const wi = masters.findIndex((m) => m.name === (o.kind === 'master' ? o.name : o.world));
-          links[o.name] = wi !== -1 && wi < myIdx ? 'top' : 'bottom';
+          links[o.name] = !master || (wi !== -1 && wi < myIdx) ? 'top' : 'bottom';
         }
       });
     });
     canvas.innerHTML = primaryAreas.map((r) => nodeHTML(r, r === master && !masterHere ? 'ghost' : '')).join('') +
       ghosts.map((g) => linkHTML(g, links[g.name])).join('');
     const g = await layoutCanvas(canvas, primaryAreas.concat(ghosts), primary, master, links);
+    // the canvas is as wide as the section, with the drawing in the middle of it, so that a box can be dragged to either edge
+    const room = canvas.clientWidth, ox = Math.max(0, Math.floor((room - g.w) / 2));
+    if (ox) {
+      Object.keys(g.pos).forEach((n) => { g.pos[n] = [g.pos[n][0] + ox, g.pos[n][1]]; });
+      g.routes.forEach((r) => {
+        const same = r.orig === r.pts;
+        r.pts = r.pts.map((p) => [p[0] + ox, p[1]]);
+        if (r.orig) r.orig = same ? r.pts : r.orig.map((p) => [p[0] + ox, p[1]]);
+      });
+    }
+    g.w = Math.max(g.w, room);
     g.canvas = canvas;
     g.skey = canvas.parentElement.id + (g.narrow ? ':n' : ':w');
     applyLayout(g);
@@ -353,7 +474,7 @@
     const token = ++renderToken;
     const jobs = [];
     state.page = pid;
-    const page = D.pages.find((p) => p.id === pid);
+    const page = pageById[pid];
     const wrap = $('#sections');
     wrap.innerHTML = '';
     Object.keys(nodeEls).forEach((k) => delete nodeEls[k]);
@@ -390,7 +511,10 @@
       const sec = document.createElement('section');
       sec.className = 'world';
       sec.id = 'w-events';
-      sec.innerHTML = '<div class="world-head"><div class="meta"><b>Special event areas</b> &middot; ' + ev.length + ' on this page<br>Only open during the event; they are not reached from a world map.</div></div>';
+      const door = [];
+      ev.forEach((r) => r.stairs.forEach((s) => { const o = byName[s.to]; if (o && !o.event && door.indexOf(o.name) === -1) door.push(o.name); }));
+      sec.innerHTML = '<div class="world-head"><div class="meta"><b>' + esc(page.event ? page.label : 'Special event areas') + '</b> &middot; ' + ev.length + ' area' + (ev.length === 1 ? '' : 's') + ' on this page<br>Only open during the event; they are not reached from a world map.' +
+        (door.length ? '<br>Entrance: ' + door.map((n) => '<a data-go="' + esc(n) + '">' + esc(n) + '</a>').join(', ') : '') + '</div></div>';
       const canvas = document.createElement('div');
       canvas.className = 'canvas';
       sec.appendChild(canvas);
@@ -447,7 +571,7 @@
     const t = $('#tabs');
     if (!renderTabs.counts) {
       renderTabs.counts = {};
-      realms.forEach((r) => { if (!r.event) { const id = pageOf(r).id; renderTabs.counts[id] = (renderTabs.counts[id] || 0) + 1; } });
+      realms.forEach((r) => { const id = pageOf(r).id; renderTabs.counts[id] = (renderTabs.counts[id] || 0) + 1; });
     }
     const cnt = renderTabs.counts;
     const cur = D.pages.find((p) => p.id === state.page);
@@ -457,6 +581,7 @@
       if (!g || g.name !== p.group) groups.push(g = { name: p.group, pages: [] });
       g.pages.push(p);
     });
+    groups.sort((x, y) => (x.pages[0].event ? 0 : 1) - (y.pages[0].event ? 0 : 1)); // the event realms first: they are what people look for at the time
     // one group open at a time: the one holding the current page, unless the user opened another one since
     if (state.lastGroup !== cur.group) { state.lastGroup = cur.group; state.openGroup = cur.group; }
     t.innerHTML = groups.map((g) => {
@@ -1095,6 +1220,10 @@
         if (from.value && to.value) runRoute(from.value, to.value);
         else (act.dataset.act === 'from' ? to : from).focus();
       }
+    });
+    $('#sections').addEventListener('click', (e) => { // the links of a section's heading (the entrance of an event)
+      const g = e.target.closest('.world-head [data-go]');
+      if (g) { e.preventDefault(); hideCard(); unfocus(); goTo(g.dataset.go); }
     });
     $('#routePanel').addEventListener('click', (e) => {
       const g = e.target.closest('[data-go]');
