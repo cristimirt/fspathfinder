@@ -104,7 +104,8 @@
     // Cheapest way from one area to another. `tile` is [x, y] of where you stand now (optional, makes the first walk exact).
     // `opts.portals === false`: no portals at all. `opts.waysOnly`: no portals except the one in the Cathedral of Ways.
     // `opts.maxLevel`: the player's level, no area of a higher minimum level is entered (the start is left as it is).
-    // Event-only areas are never used as a way through, only as the start or the destination.
+    // Event-only areas are not used as a way through, except between the areas of one event when the start or the destination is
+    // in it (the Forest of Yule: Mountain Path > Clearing > Whyville); otherwise only as the start or the destination.
     function findRoute(from, to, tile, opts) {
       const waysOnly = !!(opts && opts.waysOnly);
       const noPortals = !!(opts && opts.portals === false);
@@ -125,7 +126,7 @@
         const st = info[k];
         if (st.name === to) { goal = k; break; }
         moveOptions(st.name, st.tile, waysOnly, noPortals).forEach((o) => {
-          if (o.e.to !== to && byName[o.e.to].event) return;
+          if (o.e.to !== to && byName[o.e.to].event && !(byName[o.e.to].page && (byName[o.e.to].page === byName[to].page || byName[o.e.to].page === byName[from].page))) return;
           if (byName[o.e.to].level > maxLevel) return; // a map above the player's level cannot be entered
           const nk = key(o.e.to, o.at);
           const nd = d + o.cost;

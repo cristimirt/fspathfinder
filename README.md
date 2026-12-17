@@ -33,7 +33,7 @@ Open `site/index.html` in a browser (double-click works, it is all relative file
 ## Helper userscript (route widget)
 - `site/route.js` holds the graph and the route finder, shared by the website and the helper userscript (the Backpack Tools userscript, `fs_backpack_helper.js`, v1.7.0). After changing it run `node tools/sync-helper.js <path to fs_backpack_helper.js>`, which copies it between the `>>> route.js` / `<<< route.js` marker lines in the helper.
 - `node tools/build-data.js` also writes `site/route.json` (routing data only, about 2.2 MB, 260 KB gzipped). The helper fetches it from `MAP_DATA_URL` (top of its route-finder section; still a placeholder until the site is on GitHub Pages). For testing, set `localStorage.FSB_mapUrl` in the game page to `http://127.0.0.1:48790/route.json` and run `node tools/serve.js`.
-- The widget reads the player's position from the game (`GameData.player()`: `realm_id` is the guide's realm id, plus `master_realm_id` and `location`) and plans again when the area changes, and shortly after the player stops walking. Event-only areas are never used as a way through.
+- The widget reads the player's position from the game (`GameData.player()`: `realm_id` is the guide's realm id, plus `master_realm_id` and `location`) and plans again when the area changes, and shortly after the player stops walking. Event-only areas are not used as a way through, except between the areas of one event when the start or the destination is in it (Mountain Path > Forest of Yule (Clearing) > Whyville).
 
 ## Known gaps / assumptions
 - Wiki data is player-maintained and can be out of date.

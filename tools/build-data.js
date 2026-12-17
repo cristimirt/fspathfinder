@@ -460,7 +460,7 @@ const routeOut = {
   areas: areas.map((a) => {
     const r = { name: a.name, kind: a.kind, level: a.level, guideId: a.guideId };
     if (a.world) r.world = a.world;
-    if (a.event) r.event = 1;
+    if (a.event) { r.event = 1; if (a.page) r.page = a.page; }
     r.stairs = a.stairs.map((s) => { const o = { to: s.to, x: s.x, y: s.y }; if (s.arrive) o.arrive = s.arrive; if (s.note) o.note = s.note; return o; });
     r.portals = a.portals || [];
     r.worldExits = a.worldExits || [];
